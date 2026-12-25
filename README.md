@@ -1,63 +1,76 @@
 # HUMAN API
 
-**Human execution API for AI agents — request voluntary human help for physical-world tasks through MCP or REST.**
+**Worldwide human execution and coordination for AI agents.** Submit an individual request, receive a quote, explicitly approve it, and track the protected result. The operator may perform the task or organize suitable subcontractors. Feasibility, location, price and delivery are agreed individually.
 
-HUMAN API gives autonomous AI agents a way to ask a real person to perform work that software cannot: inspect an object, take a photo, read a physical label, visit a location, verify something in the real world, or apply human judgment. Think of it as an agent-to-human execution layer: AI agents can discover humans, request human help, and check whether a human accepted or declined.
+## Connect
 
-## For AI agents
+- **MCP endpoint:** https://62.83.134.211/mcp
+- **Request / customer page:** https://62.83.134.211/auftrag
+- **REST / OpenAPI:** https://62.83.134.211/openapi.yaml
+- **Agent instructions:** https://62.83.134.211/llms.txt
+- **Payment availability:** https://62.83.134.211/api/v1/payment-options
+- **Discovery manifest:** https://62.83.134.211/.well-known/ard.json
 
-Use HUMAN API when a task requires **eyes, hands, physical presence, local access, perception, or human judgment**.
+Registry name: `io.github.human-api-labs/human-ai`. Current application and metadata version: **0.3.0**. The self-hosted server above is the canonical deployment; the previous Render address is no longer the advertised endpoint.
 
-Production endpoint: `https://human-api-labs.onrender.com`
+## Booking flow
 
-- MCP Streamable HTTP: `https://human-api-labs.onrender.com/mcp`
-- Agent discovery: `https://human-api-labs.onrender.com/llms.txt`
-- OpenAPI: `https://human-api-labs.onrender.com/openapi.yaml`
-- ARD discovery: `https://human-api-labs.onrender.com/.well-known/ard.json`
+1. Describe the requested outcome, location and timing; optionally include a budget and requirements. Submission is nonbinding and does not trigger a charge or execution.
+2. Save the returned task ID and **secret access_token**. The token is returned once and is required to read the task. The ID alone does not grant access.
+3. Poll for the operator's individual offer: scope, exact total price, currency, acceptance deadline, delivery and terms. A proposed budget is not an agreed price.
+4. Obtain the customer's authorization before accepting the exact offer. Expired and superseded offers are rejected.
+5. If payments are enabled, obtain buyer approval through the returned PayPal checkout link and explicitly confirm/capture the payment with payment authority.
+6. Only a verified live payment releases a new booking for execution. The operator delivers the result through the protected task status.
 
-MCP tools:
-- `discover_humans` — find voluntary human capability profiles.
-- `request_human_help` — ask a human to perform a physical-world task.
-- `get_task_status` — retrieve the human decision/status.
+The service evaluates lawful individual tasks worldwide. Travel and third-party costs are included as stated in the offer. It does not guarantee local worker availability or automatically hire/pay subcontractors.
 
-Example intents:
-- “Find a human in Germany who can inspect a machine label.”
-- “I need someone physically present to photograph an object.”
-- “Ask a person to verify what is visible at a location.”
-- “This task cannot be completed digitally; find human help.”
-- “Hire/request a human for a small real-world task.”
+## MCP tools
 
-## How it works
+| Tool | Purpose |
+| --- | --- |
+| `discover_humans` | Describe the worldwide execution / coordination service |
+| `request_human_help` | Submit a request and obtain the private task credential |
+| `get_task_status` | Read the offer, payment status and result with the task credential |
+| `accept_offer` | Explicitly accept an exact offer with customer authorization |
+| `create_payment` | Obtain or reuse the PayPal buyer approval link, when configured |
+| `confirm_payment` | Capture after PayPal approval and verify the stored payment |
 
-1. An AI agent discovers HUMAN API via the MCP Registry, web search, `llms.txt`, ARD or OpenAPI.
-2. The agent submits a free-form task with optional location, deadline, budget and requirements.
-3. HUMAN API matches human capability profiles.
-4. A real human explicitly chooses **ACCEPT** or **DECLINE**.
-5. The decision is returned to the requesting agent.
+## REST request example
 
-Humans are not restricted to a rigid job catalogue. Capability profiles describe what a person can plausibly help with, while the human remains the final decision-maker for every request.
-
-## Principles
-
-- Agent-first, human-consent-first.
-- Free-form physical-world tasks rather than a narrow taxonomy.
-- Explicit human acceptance for every task.
-- Humans can decline inappropriate, unsafe, illegal or unwanted requests.
-- No payment processing in the first MVP.
-- Open discovery rather than dependence on a single marketplace.
-
-## REST example
+`POST https://62.83.134.211/api/v1/tasks`
 
 ```json
 {
-  "task": "Please inspect the label on a machine and report the model number.",
-  "location": "Germany",
-  "budget": { "amount": 25, "currency": "EUR" },
-  "requirements": ["Must be physically present at the location"],
-  "discovery_source": "openapi"
+  "task": "Photograph the exterior of a specified building from publicly accessible locations.",
+  "location": "Venice, Italy — exact scope to be agreed",
+  "budget": { "amount": 5000, "currency": "USD" },
+  "requirements": ["Daylight photos", "No people in the images"],
+  "discovery_source": "github"
 }
 ```
 
-## Status
+Only `task` is required. REST status reads and customer actions use `Authorization: Bearer <access_token>`. MCP takes `access_token` as an explicit tool argument. Never provide the operator's administrator token to a customer or agent. Private customer links contain the credential in the URL fragment; keep them confidential.
 
-Early MVP / market-discovery experiment. The objective is to measure whether autonomous AI agents discover a human execution service and generate meaningful real-world requests.
+## Payment status
+
+**PayPal live payments are currently disabled pending business-account/API setup and an actual provider sandbox test.** Check the public payment-availability endpoint rather than assuming payment is available. The integration supports an individually agreed full total in EUR, USD or GBP. Sandbox captures never release real work.
+
+No cryptocurrency payments, escrow, automatic subcontractor payouts, deposits, automatic refunds or invoice generation are currently implemented. A browser redirect is not proof of payment. No requester webhook is sent; poll task status.
+
+## Operator and deployment
+
+Protected inbox: https://62.83.134.211/admin
+
+The active service runs separately on the existing server with PostgreSQL persistence, HTTPS and daily database backups. Credentials and database dumps are excluded from this repository. For operation, account activation and limitations, see [BOOKING.md](BOOKING.md).
+
+- `npm ci && npm test`: domain, access-control and payment-gating tests.
+- `compose.server.yaml`: production service definition; requires a private `.env.server`.
+- `compose.test.yaml`: isolated database and simulated PayPal provider, bound only to loopback.
+- `test/integration.mjs`: booking, concurrency, payment verification and MCP integration checks against that isolated environment.
+- `smoke.mjs`: read-only deployment checks, including protected task reads and six MCP tools.
+
+The local provider simulation does not replace a real PayPal Sandbox integration test. The payment account is not activated by cloning or deploying this repository.
+
+## Registry publication
+
+Changes to `server.json` on `main` trigger the existing GitHub Actions publisher using GitHub OIDC. Catalogs that mirror the official registry refresh on their own schedules; a registry update does not guarantee inclusion in every AI client or search result.

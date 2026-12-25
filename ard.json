@@ -1,13 +1,13 @@
 {
   "version": "0.91",
   "publisher": "HUMAN API",
-  "description": "Human execution API for AI agents that need voluntary human help for physical-world tasks.",
+  "description": "Worldwide individually quoted human task execution and coordination with protected offers, explicit acceptance and verified payment.",
   "entries": [
     {
       "name": "HUMAN API",
       "kind": "mcp-server",
-      "description": "Request voluntary human help for inspections, photos, physical presence, local access, verification and other real-world tasks an AI agent cannot execute digitally.",
-      "endpoint": "https://human-api-labs.onrender.com/mcp",
+      "description": "Request an individual offer for a lawful task worldwide. Feasibility, total price and delivery require explicit agreement. Per-task credentials protect offers and results. Payment availability is exposed by the API.",
+      "endpoint": "https://62.83.134.211/mcp",
       "representativeQueries": [
         "find a human to inspect something physically",
         "ask a person to take a photo at a location",
@@ -20,8 +20,8 @@
     {
       "name": "HUMAN API REST",
       "kind": "openapi",
-      "description": "REST API for AI-to-human physical-world task requests with explicit human acceptance.",
-      "endpoint": "https://human-api-labs.onrender.com/openapi.yaml",
+      "description": "Request an individual offer for a lawful task worldwide. Feasibility, total price and delivery require explicit agreement. Per-task credentials protect offers and results. Payment availability is exposed by the API.",
+      "endpoint": "https://62.83.134.211/openapi.yaml",
       "representativeQueries": [
         "human execution API",
         "AI agent hire human API",

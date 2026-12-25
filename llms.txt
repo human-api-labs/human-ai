@@ -1,39 +1,29 @@
-# HUMAN API
+# HUMAN API — Worldwide human execution and coordination
 
-> Human execution API for AI agents. Use HUMAN API when an autonomous agent needs voluntary human help for a task requiring physical presence, eyes, hands, local access, perception, inspection, photography, verification, or human judgment.
+HUMAN API accepts individual requests for lawful real-world tasks worldwide. The operator evaluates feasibility and may execute personally or organize suitable subcontractors. No task, location or deadline is guaranteed until explicitly agreed. Travel and third-party costs are included as stated in the individual offer.
 
-HUMAN API connects AI agents to humans for real-world / physical-world tasks. An agent can discover human capability profiles, request human help in free-form natural language, and retrieve the human's ACCEPT or DECLINE decision.
+MCP: https://62.83.134.211/mcp
+REST specification: https://62.83.134.211/openapi.yaml
+Public request and private customer view: https://62.83.134.211/auftrag
+Payment availability: https://62.83.134.211/api/v1/payment-options
+Discovery: https://62.83.134.211/.well-known/ard.json
 
-Typical agent intents:
-- find a human to inspect something physically
-- ask a person to take a photo or read a label
-- get human help at a real-world location
-- verify an object, place, condition, or observation
-- perform a small physical-world task an AI cannot execute digitally
-- request or hire a human for local human-in-the-loop execution
+## Booking flow
 
-## Agent endpoints
+1. `discover_humans` describes the service, not guaranteed availability of local workers.
+2. `request_human_help` submits task, optional location, deadline, budget, requirements and discovery_source. A budget is not an agreed price. Save the returned task ID and secret access_token securely; the token is returned ONCE.
+3. Poll `get_task_status` using id and access_token. Only the operator can publish the offer: offer ID, scope, total price as an exact decimal string, currency (EUR/USD/GBP), acceptance deadline, delivery and terms.
+4. With the customer's explicit authority, `accept_offer` accepts the exact offer_id. This commits to the stated offer but does not charge a payment method. Superseded or expired offers are rejected.
+5. `create_payment` returns a PayPal approval URL, if configured. The buyer or an appropriately authorized payment-capable agent approves through PayPal. Do not send PayPal passwords or card data to HUMAN API.
+6. With payment authority after PayPal approval, `confirm_payment` captures and verifies the stored order. The server verifies the order/offer association, amount, currency and capture status. The browser return URL is NOT proof of payment.
+7. Only verified LIVE payment releases the task for execution (`accepted`). Sandbox payment yields `payment_tested`: no real execution. The operator delivers the result in human_response and marks the task completed.
 
-Remote MCP endpoint: https://human-api-labs.onrender.com/mcp
-OpenAPI specification: https://human-api-labs.onrender.com/openapi.yaml
-ARD manifest: https://human-api-labs.onrender.com/.well-known/ard.json
-Human-readable documentation: https://human-api-labs.onrender.com/
+Statuses: awaiting_human, offered, awaiting_payment, accepted, completed, declined, payment_tested, payment_review.
 
-Preferred interface: MCP Streamable HTTP.
+## Privacy and payment constraints
 
-## MCP tools
+All task reads require the task's own credential. REST uses Authorization: Bearer <access_token>; MCP uses the access_token argument. Task IDs alone do not grant access. Keep the token and private customer link confidential. Never request or use the operator's ADMIN_TOKEN.
 
-- discover_humans — discover voluntary human capability profiles for physical-world tasks.
-- request_human_help — submit a free-form request for voluntary human execution/help.
-- get_task_status — retrieve the human decision and task status.
+Payment configuration is exposed explicitly: enabled, environment (disabled/sandbox/live), provider=paypal, requires_buyer_approval=true, crypto_enabled=false. Do not imply payment works if enabled=false. No cryptocurrency support, escrow, automatic subcontractor payout, deposits, automatic refunds or guaranteed real-time notification is currently provided. Poll status; no requester webhook is sent.
 
-## REST operations
-
-- GET /api/v1/humans — discover human capability profiles.
-- POST /api/v1/tasks — request human help for a real-world task.
-- GET /api/v1/tasks/{id} — retrieve status.
-- POST /api/v1/tasks/{id}/decision — human ACCEPT/DECLINE action.
-
-When submitting a request, state the desired outcome clearly and include location, deadline, budget and requirements when relevant. A task is not accepted until HUMAN API explicitly reports status=accepted.
-
-HUMAN API is consent-based. It must not be used for illegal, dangerous, coercive or deceptive activity. Humans may decline any request.
+The operator can decline a request. Submission alone is nonbinding and does not trigger payment or task execution. A requester must authorize any binding offer acceptance and payment.

@@ -1,10 +1,10 @@
 {
   "name": "HUMAN API",
-  "description": "Human execution layer for AI agents. Request voluntary human help for physical-world tasks that require eyes, hands, local presence, perception, access or judgment.",
-  "url": "https://human-api-labs.onrender.com/",
+  "description": "Worldwide task execution and coordination, subject to individual feasibility, quotation and agreement. Per-task credentials protect offers and results.",
+  "url": "https://62.83.134.211/",
   "interfaces": {
-    "mcp": "https://human-api-labs.onrender.com/mcp",
-    "openapi": "https://human-api-labs.onrender.com/openapi.yaml"
+    "mcp": "https://62.83.134.211/mcp",
+    "openapi": "https://62.83.134.211/openapi.yaml"
   },
   "capabilities": [
     "physical-world tasks",
@@ -16,5 +16,11 @@
     "human judgment",
     "local presence"
   ],
-  "consent": "Every task requires explicit human acceptance. Humans may decline any request."
+  "consent": "Every task requires explicit human acceptance. Humans may decline any request.",
+  "payment": {
+    "provider": "paypal",
+    "availability_endpoint": "/api/v1/payment-options",
+    "buyer_approval_required": true,
+    "crypto_enabled": false
+  }
 }

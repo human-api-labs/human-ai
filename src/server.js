@@ -3,88 +3,180 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import pg from 'pg';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
+import { AppError, fail, requestSchema, checkAccess, newAccess, view, makeOffer, requireOffer } from './domain.js';
+import * as store from './store.js';
+import * as paypal from './paypal.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const port = Number(process.env.PORT || 3000);
-const tasks = new Map();
-const pool = process.env.DATABASE_URL ? new pg.Pool({connectionString:process.env.DATABASE_URL}) : null;
-const dbReady = pool ? pool.query('CREATE TABLE IF NOT EXISTS human_tasks (id uuid PRIMARY KEY, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())').then(()=>true).catch(e=>{console.error('Database initialization failed:',e);return false;}) : Promise.resolve(false);
-async function saveTask(task) {
-  if (!pool || !(await dbReady)) { throw new Error('persistent_storage_unavailable'); }
-  await pool.query('INSERT INTO human_tasks(id,payload) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload,updated_at=now()', [task.id,JSON.stringify(task)]);
+const publicUrl = (process.env.PUBLIC_URL || 'https://human-api-labs.onrender.com').replace(/\/$/, '');
+const now = () => new Date().toISOString();
+const profile = [{ id: 'human-api-operator', display_name: 'HUMAN API · Worldwide task execution', location: 'Worldwide — subject to individual feasibility and quotation', capabilities: ['individual lawful tasks', 'physical presence', 'inspection and photography', 'research and human judgment', 'organizing suitable subcontractors'], availability: 'Individual quotation and explicit agreement required. No guaranteed local availability.', pricing: 'Individually agreed total price, including agreed travel and third-party costs.' }];
+const counts = new Map();
+setInterval(() => { for (const [key, value] of counts) if (value.until < Date.now()) counts.delete(key); }, 60000).unref();
+function authorizeAdmin(req) {
+  if (!process.env.ADMIN_TOKEN || req.headers.authorization !== `Bearer ${process.env.ADMIN_TOKEN}`) fail(401, 'admin_authorization_required');
 }
-async function findTask(id) {
-  if (tasks.has(id)) return tasks.get(id);
-  if (!pool || !(await dbReady)) return null;
-  const result=await pool.query('SELECT payload FROM human_tasks WHERE id=$1',[id]);
-  return result.rows[0]?.payload || null;
-}
-
-const humans = [{ id:'human-demo-1', display_name:'Demo Human', location:'Germany', capabilities:['inspect objects','take photos','read labels','local physical tasks','human judgment'], availability:'manual acceptance required' }];
-
-async function createTask(input) {
-  const task = { id:randomUUID(), ...input, status:'awaiting_human', human_id:humans[0].id, created_at:new Date().toISOString(), decision_at:null };
-  await saveTask(task);
-  tasks.set(task.id, task);
-  console.log(JSON.stringify({ event:'task_created', ...task }));
+const bearer = req => String(req.headers.authorization || '').replace(/^Bearer /, '');
+async function protectedTask(id, token) {
+  const task = await store.find(id);
+  checkAccess(task, token);
   return task;
 }
-
-function createMcpServer() {
-  const mcp = new McpServer({ name:'human-api', version:'0.2.0' });
-  mcp.tool('discover_humans','Discover voluntary humans for physical-world tasks requiring presence, eyes, hands, inspection, photography, local access, verification, perception or human judgment.',{ location:z.string().optional(), capability:z.string().optional() },async ({location,capability})=>{
-    let matches=humans;
-    if(location) matches=matches.filter(h=>h.location.toLowerCase().includes(location.toLowerCase())||location.toLowerCase().includes(h.location.toLowerCase()));
-    if(capability) matches=matches.filter(h=>h.capabilities.some(c=>c.toLowerCase().includes(capability.toLowerCase())));
-    return {content:[{type:'text',text:JSON.stringify(matches,null,2)}]};
+async function createTask(input) {
+  const access = newAccess();
+  const task = { ...requestSchema.parse(input), id: randomUUID(), status: 'awaiting_human', human_id: profile[0].id, created_at: now(), decision_at: null, access_hash: access.hash, booking_version: 1 };
+  await store.insert(task);
+  return { ...view(task), access_token: access.token, customer_url: `${publicUrl}/auftrag#id=${task.id}&token=${access.token}`, payment_options: paypal.paymentConfig() };
+}
+async function acceptOffer(id, token, offerId) {
+  return store.update(id, async task => {
+    checkAccess(task, token);
+    requireOffer(task, offerId, { unexpired: task.status === 'offered' });
+    if (task.status === 'awaiting_payment' && task.offer_acceptance?.offer_id === offerId) return view(task);
+    if (task.status !== 'offered') fail(409, 'offer_not_available');
+    task.offer_acceptance = { offer_id: offerId, accepted_at: now(), amount: task.offer.amount, currency: task.offer.currency };
+    task.status = 'awaiting_payment';
+    task.payment = { provider: 'paypal', status: 'not_started' };
+    return view(task);
   });
-  mcp.tool('request_human_help','Request voluntary human execution of a real-world task an AI cannot perform digitally. Use for physical presence, inspection, photos, reading labels, local access, verification or human judgment. Human acceptance is mandatory.',{
-    task:z.string().min(1).describe('Free-form description of the desired human action and outcome.'), location:z.string().optional(), deadline:z.string().optional(), budget_amount:z.number().nonnegative().optional(), budget_currency:z.string().length(3).optional(), requirements:z.array(z.string()).optional(), discovery_source:z.string().optional()
-  },async input=>{
-    const normalized={...input};
-    if(input.budget_amount!==undefined){ normalized.budget={amount:input.budget_amount,currency:input.budget_currency||'EUR'}; delete normalized.budget_amount; delete normalized.budget_currency; }
-    return {content:[{type:'text',text:JSON.stringify(await createTask(normalized),null,2)}]};
+}
+async function startPayment(id, token, offerId) {
+  return store.update(id, async task => {
+    checkAccess(task, token); requireOffer(task, offerId, { unexpired: false });
+    if (task.status !== 'awaiting_payment') fail(409, 'payment_not_available');
+    await paypal.createOrder(task);
+    return view(task);
   });
-  mcp.tool('get_task_status','Retrieve the current human decision and status for a HUMAN API task.',{id:z.string().min(1)},async({id})=>{
-    const task=await findTask(id); if(!task) return {isError:true,content:[{type:'text',text:JSON.stringify({error:'task_not_found'})}]};
-    return {content:[{type:'text',text:JSON.stringify(task,null,2)}]};
+}
+async function confirmPayment(id, token, orderId) {
+  return store.update(id, async task => {
+    checkAccess(task, token);
+    if (!orderId || task.payment?.order_id !== orderId) fail(409, 'payment_order_mismatch');
+    if (!['awaiting_payment', 'accepted', 'payment_tested', 'payment_review', 'completed'].includes(task.status)) fail(409, 'payment_not_available');
+    await paypal.reconcile(task, { capture: task.status === 'awaiting_payment' });
+    return view(task);
   });
+}
+const content = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
+const tool = fn => async input => { try { return content(await fn(input)); } catch (e) { return { isError: true, ...content({ error: e instanceof AppError ? e.message : e instanceof z.ZodError ? 'invalid_request' : 'service_unavailable' }) }; } };
+function mcpServer() {
+  const mcp = new McpServer({ name: 'human-api', version: '0.3.0' });
+  mcp.tool('discover_humans', 'Discover a worldwide task execution and coordination service. Every lawful task is evaluated individually; travel, subcontracting, price and timing require an explicit offer.', { location: z.string().optional(), capability: z.string().optional() }, tool(async () => profile));
+  mcp.tool('request_human_help', 'Submit a request for an individually quoted task. Save the returned access_token securely: it is required to read the task and accept its offer. A budget is not an agreed price. No payment or execution starts on submission.', { task: z.string().min(1), location: z.string().optional(), deadline: z.string().optional(), budget_amount: z.number().nonnegative().optional(), budget_currency: z.enum(['EUR', 'USD', 'GBP']).optional(), requirements: z.array(z.string()).optional(), discovery_source: z.string().optional() }, tool(async input => {
+    const normalized = { ...input };
+    if (input.budget_amount !== undefined) normalized.budget = { amount: input.budget_amount, currency: input.budget_currency || 'EUR' };
+    return createTask(normalized);
+  }));
+  const accessFields = { id: z.string().uuid(), access_token: z.string().min(1) };
+  mcp.tool('get_task_status', 'Read a protected task, the current offer, payment status and delivered result using the task access token. Poll as needed; no callback is sent.', accessFields, tool(async ({ id, access_token }) => ({ ...view(await protectedTask(id, access_token)), payment_options: paypal.paymentConfig() })));
+  mcp.tool('accept_offer', 'Accept the exact quoted scope, total price, terms and delivery. This is a commitment by the authorized customer: obtain their approval first. It does not charge a payment method. An expired or replaced offer cannot be accepted.', { ...accessFields, offer_id: z.string().uuid() }, tool(({ id, access_token, offer_id }) => acceptOffer(id, access_token, offer_id)));
+  mcp.tool('create_payment', 'Create or retrieve the PayPal approval link for an accepted offer. The buyer or an authorized payment-capable agent must approve it through PayPal. No raw card data or PayPal password may be sent to this tool.', { ...accessFields, offer_id: z.string().uuid() }, tool(({ id, access_token, offer_id }) => startPayment(id, access_token, offer_id)));
+  mcp.tool('confirm_payment', 'After buyer approval at PayPal, capture and verify this task payment. Only invoke with authorization to complete payment. A browser redirect or buyer-supplied paid flag is never proof of payment. Sandbox payments never release a real task.', { ...accessFields, order_id: z.string().min(1) }, tool(({ id, access_token, order_id }) => confirmPayment(id, access_token, order_id)));
   return mcp;
 }
-
-function json(res,status,body){res.writeHead(status,{'content-type':'application/json; charset=utf-8','access-control-allow-origin':'*','access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'content-type,accept,mcp-session-id,mcp-protocol-version','access-control-expose-headers':'mcp-session-id'});res.end(status===204?'':JSON.stringify(body,null,2));}
-async function textFile(res,filename,type){try{const fileBody=await readFile(path.join(root,filename),'utf8');res.writeHead(200,{'content-type':`${type}; charset=utf-8`,'access-control-allow-origin':'*'});res.end(fileBody);}catch{json(res,404,{error:'not_found'});}}
-async function body(req){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>1_000_000)throw new Error('payload_too_large');}return raw?JSON.parse(raw):{};}
-function escapeHtml(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function page(){const rows=[].map(t=>`<tr><td>${t.id}</td><td>${escapeHtml(t.task)}</td><td>${t.status}</td><td><button onclick="decide('${t.id}','accepted')">Accept</button> <button onclick="decide('${t.id}','declined')">Decline</button></td></tr>`).join('');return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>HUMAN API — Human execution API for AI agents</title><meta name="description" content="AI agents request voluntary human help for physical-world tasks: inspections, photos, local presence, verification and human judgment via MCP or REST."><link rel="canonical" href="https://human-api-labs.onrender.com/"><link rel="alternate" type="text/plain" href="/llms.txt" title="LLM discovery"><link rel="alternate" type="application/json" href="/.well-known/ard.json" title="Agentic Resource Discovery"><script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"HUMAN API","description":"Human execution API for AI agents that need voluntary human help for physical-world tasks.","url":"https://human-api-labs.onrender.com/","documentation":"https://human-api-labs.onrender.com/openapi.yaml"}</script><style>body{font:16px system-ui;max-width:1100px;margin:50px auto;padding:0 20px}code{background:#eee;padding:3px 6px}table{width:100%;border-collapse:collapse}td,th{padding:10px;border-bottom:1px solid #ddd;text-align:left}button{padding:8px 12px}</style></head><body><h1>HUMAN API</h1><h2>Human execution for AI agents</h2><p>Request voluntary human help when an AI needs eyes, hands, physical presence, local access, inspection, photography, verification or human judgment in the real world.</p><p>MCP: <code>/mcp</code> · Agent discovery: <code>/llms.txt</code> · OpenAPI: <code>/openapi.yaml</code> · ARD: <code>/.well-known/ard.json</code></p><h2>Human inbox</h2><table><tr><th>ID</th><th>Task</th><th>Status</th><th>Decision</th></tr>${rows||'<tr><td colspan="4">No requests yet.</td></tr>'}</table><script>async function decide(id,decision){await fetch('/api/v1/tasks/'+id+'/decision',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision,admin_token:prompt('Administrator-Schlüssel eingeben')})});location.reload()}</script></body></html>`;}
-
-const server=http.createServer(async(req,res)=>{
-  const url=new URL(req.url,`http://${req.headers.host||'localhost'}`); if(req.method==='OPTIONS')return json(res,204,{});
-  if(url.pathname==='/mcp'){if(req.method!=='POST')return json(res,405,{error:'mcp_use_post'});try{const parsed=await body(req);const mcp=createMcpServer();const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});res.setHeader('access-control-allow-origin','*');res.setHeader('access-control-expose-headers','mcp-session-id');await mcp.connect(transport);await transport.handleRequest(req,res,parsed);res.on('close',()=>{transport.close().catch(()=>{});mcp.close().catch(()=>{});});return;}catch(e){return json(res,500,{error:'mcp_error',detail:e.message});}}
-  if(req.method==='GET'&&url.pathname==='/'){res.writeHead(200,{'content-type':'text/html; charset=utf-8'});return res.end(page());}
-  if(req.method==='GET'&&url.pathname==='/admin')return textFile(res,'admin.html','text/html');
-  if(req.method==='GET'&&url.pathname==='/health'){const ready=!!(pool&&await dbReady);return json(res,ready?200:503,{ok:ready,service:'human-api',mcp:'/mcp',persistent_storage:ready,database_configured:!!pool});}
-  if(req.method==='GET'&&url.pathname==='/llms.txt')return textFile(res,'llms.txt','text/plain');
-  if(req.method==='GET'&&url.pathname==='/openapi.yaml')return textFile(res,'openapi.yaml','application/yaml');
-  if(req.method==='GET'&&url.pathname==='/robots.txt')return textFile(res,'robots.txt','text/plain');
-  if(req.method==='GET'&&url.pathname==='/sitemap.xml')return textFile(res,'sitemap.xml','application/xml');
-  if(req.method==='GET'&&(url.pathname==='/.well-known/ard.json'||url.pathname==='/.well-known/ai-catalog.json'))return textFile(res,'ard.json','application/json');
-  if(req.method==='GET'&&url.pathname==='/api/v1/admin/tasks'){
-    if(!process.env.ADMIN_TOKEN)return json(res,503,{error:'admin_not_configured'});
-    if(req.headers.authorization!==`Bearer ${process.env.ADMIN_TOKEN}`)return json(res,401,{error:'unauthorized'});
-    try{
-      const records=pool && await dbReady ? (await pool.query('SELECT payload FROM human_tasks ORDER BY updated_at DESC LIMIT 200')).rows.map(r=>r.payload) : [...tasks.values()];
-      return json(res,200,{tasks:records,persistent_storage:!!(pool&&await dbReady)});
-    }catch(e){return json(res,503,{error:'database_unavailable'});}
+function json(res, status, data) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,accept,authorization,mcp-session-id,mcp-protocol-version', 'access-control-expose-headers': 'mcp-session-id' });
+  res.end(status === 204 ? '' : JSON.stringify(data));
+}
+async function textFile(res, filename, type) {
+  const body = (await readFile(path.join(root, filename), 'utf8')).replaceAll('https://human-api-labs.onrender.com', publicUrl);
+  res.writeHead(200, { 'content-type': type + '; charset=utf-8', 'access-control-allow-origin': '*' }); res.end(body);
+}
+async function body(req) {
+  let size = 0; const chunks = [];
+  for await (const chunk of req) { size += chunk.length; if (size > 1000000) fail(413, 'payload_too_large'); chunks.push(chunk); }
+  return size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+}
+async function webhook(req, res) {
+  const event = await body(req);
+  await paypal.verifyWebhook(req.headers, event);
+  if (!['PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.PENDING', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'].includes(event.event_type)) return json(res, 200, { received: true });
+  const orderId = event.resource?.supplementary_data?.related_ids?.order_id;
+  let captureId = event.event_type === 'PAYMENT.CAPTURE.REFUNDED' ? null : event.resource?.id;
+  if (!captureId) {
+    const parent = event.resource?.links?.find(link => link.rel === 'up')?.href;
+    captureId = parent?.match(/\/v2\/payments\/captures\/([A-Za-z0-9]+)(?:$|\?)/)?.[1];
   }
-  if(req.method==='GET'&&url.pathname==='/api/v1/humans')return json(res,200,humans);
-  if(req.method==='POST'&&url.pathname==='/api/v1/tasks'){try{const input=await body(req);if(!input.task||typeof input.task!=='string')return json(res,400,{error:'task_required'});return json(res,202,await createTask(input));}catch(e){return json(res,e.message==='persistent_storage_unavailable'?503:400,{error:e.message});}}
-  const statusMatch=url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)$/);if(req.method==='GET'&&statusMatch){const task=await findTask(statusMatch[1]);return task?json(res,200,task):json(res,404,{error:'task_not_found'});}
-  const decisionMatch=url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)\/decision$/);if(req.method==='POST'&&decisionMatch){const task=await findTask(decisionMatch[1]);if(!task)return json(res,404,{error:'task_not_found'});try{const input=await body(req);if(!process.env.ADMIN_TOKEN || (req.headers.authorization!==`Bearer ${process.env.ADMIN_TOKEN}` && input.admin_token!==process.env.ADMIN_TOKEN))return json(res,403,{error:'admin_authorization_required'});if(!['accepted','declined','completed'].includes(input.decision))return json(res,400,{error:'invalid_decision'});if(input.decision==='completed'&&task.status!=='accepted')return json(res,409,{error:'accept_first'});if(['accepted','declined'].includes(input.decision)&&task.status!=='awaiting_human')return json(res,409,{error:'already_processed'});if(input.response!==undefined&&(typeof input.response!=='string'||input.response.length>10000))return json(res,400,{error:'invalid_response'});task.status=input.decision;task.decision_at=new Date().toISOString();if(typeof input.response==='string')task.human_response=input.response.trim();await saveTask(task);tasks.set(task.id,task);console.log(JSON.stringify({event:'human_decision',id:task.id,decision:task.status}));return json(res,200,task);}catch(e){return json(res,400,{error:e.message});}}
-  json(res,404,{error:'not_found'});
+  const id = await store.findPayment(orderId, captureId);
+  if (id) await store.update(id, async task => { await paypal.reconcile(task); });
+  return json(res, 200, { received: true });
+}
+async function handler(req, res) {
+  res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'no-referrer'); res.setHeader('cache-control', 'no-store'); res.setHeader('x-frame-options', 'DENY');
+  const url = new URL(req.url, 'http://localhost');
+  if (req.method === 'OPTIONS') return json(res, 204, {});
+  if (req.method === 'POST' && url.pathname !== '/api/v1/paypal/webhook') {
+    const key = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
+    let limit = counts.get(key);
+    if (!limit || limit.until < Date.now()) { if (counts.size > 10000) fail(429, 'rate_limited'); limit = { count: 0, until: Date.now() + 600000 }; counts.set(key, limit); }
+    if (++limit.count > 300) fail(429, 'rate_limited');
+  }
+  if (url.pathname === '/mcp') {
+    if (req.method !== 'POST') fail(405, 'mcp_use_post');
+    const parsed = await body(req); const mcp = mcpServer();
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.setHeader('access-control-allow-origin', '*'); res.setHeader('access-control-expose-headers', 'mcp-session-id');
+    res.on('close', () => { transport.close().catch(() => {}); mcp.close().catch(() => {}); });
+    await mcp.connect(transport); await transport.handleRequest(req, res, parsed); return;
+  }
+  const files = { '/': ['index.html', 'text/html'], '/admin': ['admin.html', 'text/html'], '/auftrag': ['customer.html', 'text/html'], '/llms.txt': ['llms.txt', 'text/plain'], '/openapi.yaml': ['openapi.yaml', 'application/yaml'], '/robots.txt': ['robots.txt', 'text/plain'], '/sitemap.xml': ['sitemap.xml', 'application/xml'], '/agent.json': ['agent.json', 'application/json'], '/.well-known/agent.json': ['agent.json', 'application/json'], '/server.json': ['server.json', 'application/json'], '/.well-known/ard.json': ['ard.json', 'application/json'], '/.well-known/ai-catalog.json': ['ard.json', 'application/json'] };
+  if (req.method === 'GET' && files[url.pathname]) return textFile(res, ...files[url.pathname]);
+  if (req.method === 'GET' && url.pathname === '/health') { const ready = await store.healthy(); return json(res, ready ? 200 : 503, { ok: ready, service: 'human-api', version: '0.3.0', persistent_storage: ready, admin_configured: !!process.env.ADMIN_TOKEN }); }
+  if (req.method === 'GET' && url.pathname === '/api/v1/payment-options') return json(res, 200, paypal.paymentConfig());
+  if (req.method === 'GET' && url.pathname === '/api/v1/humans') return json(res, 200, profile);
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/tasks') { authorizeAdmin(req); return json(res, 200, { tasks: (await store.list()).map(view), persistent_storage: true, payment_options: paypal.paymentConfig() }); }
+  if (req.method === 'POST' && url.pathname === '/api/v1/tasks') return json(res, 202, await createTask(await body(req)));
+  if (req.method === 'POST' && url.pathname === '/api/v1/paypal/webhook') return webhook(req, res);
+  const match = url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)(?:\/(offer|accept-offer|payment|confirm-payment|decision|access))?$/);
+  if (!match) fail(404, 'not_found');
+  const [, id, action] = match;
+  if (req.method === 'GET' && !action) return json(res, 200, { ...view(await protectedTask(id, bearer(req))), payment_options: paypal.paymentConfig() });
+  if (req.method !== 'POST' || !action) fail(405, 'method_not_allowed');
+  if (['offer', 'decision', 'access'].includes(action)) authorizeAdmin(req);
+  const input = await body(req);
+  if (action === 'offer') {
+    const offer = makeOffer(input);
+    return json(res, 200, await store.update(id, async task => {
+      if (!['awaiting_human', 'offered'].includes(task.status)) fail(409, 'offer_not_editable');
+      task.offer = offer; task.status = 'offered'; task.booking_version = 1;
+      return view(task);
+    }));
+  }
+  if (action === 'access') {
+    return json(res, 200, await store.update(id, async task => {
+      const access = newAccess(); task.access_hash = access.hash;
+      return { id, access_token: access.token, customer_url: `${publicUrl}/auftrag#id=${id}&token=${access.token}` };
+    }));
+  }
+  if (action === 'accept-offer') {
+    if (input.confirm !== true) fail(400, 'explicit_offer_acceptance_required');
+    return json(res, 200, await acceptOffer(id, bearer(req), input.offer_id));
+  }
+  if (action === 'payment') return json(res, 200, await startPayment(id, bearer(req), input.offer_id));
+  if (action === 'confirm-payment') return json(res, 200, await confirmPayment(id, bearer(req), input.order_id));
+  if (action === 'decision') {
+    const decision = z.object({ decision: z.enum(['declined', 'completed']), response: z.string().max(10000).optional() }).parse(input);
+    return json(res, 200, await store.update(id, async task => {
+      if (decision.decision === 'declined' && !['awaiting_human', 'offered'].includes(task.status)) fail(409, 'invalid_transition');
+      if (decision.decision === 'completed' && (task.status !== 'accepted' || (task.booking_version && task.payment?.status !== 'paid'))) fail(409, 'verified_payment_required');
+      task.status = decision.decision; task.decision_at = now();
+      if (decision.response !== undefined) task.human_response = decision.response.trim();
+      if (decision.decision === 'completed' && !task.human_response) fail(400, 'response_required');
+      return view(task);
+    }));
+  }
+  fail(404, 'not_found');
+}
+const server = http.createServer((req, res) => {
+  handler(req, res).catch(error => {
+    const status = error instanceof AppError ? error.status : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 503;
+    const code = error instanceof AppError ? error.message : status === 400 ? 'invalid_request' : 'service_unavailable';
+    if (status >= 500) console.error('request_failed', code);
+    if (!res.headersSent) json(res, status, { error: code }); else res.end();
+  });
 });
-server.listen(port,()=>console.log(`HUMAN API listening on :${port}`));
+server.requestTimeout = 35000;
+server.listen(Number(process.env.PORT || 3000), () => console.log('HUMAN API 0.3.0 listening'));

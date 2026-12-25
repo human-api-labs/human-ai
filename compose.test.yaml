@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: humanapi
+      POSTGRES_DB: humanapi
+      POSTGRES_PASSWORD: isolated-test-only
+    tmpfs: [/var/lib/postgresql]
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U humanapi -d humanapi]
+      interval: 2s
+      retries: 20
+  mock:
+    image: node:22-alpine
+    command: [node, /test/mock-paypal.mjs]
+    volumes: ['./test:/test:ro']
+    mem_limit: 96m
+  api:
+    build: .
+    environment:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://humanapi:isolated-test-only@db:5432/humanapi
+      ADMIN_TOKEN: isolated-admin-test-only
+      PUBLIC_URL: http://127.0.0.1:3002
+      PAYPAL_MODE: sandbox
+      PAYPAL_CLIENT_ID: isolated-test-client
+      PAYPAL_CLIENT_SECRET: isolated-test-secret
+      PAYPAL_WEBHOOK_ID: isolated-test-webhook
+      PAYPAL_TEST_API_URL: http://mock:8080
+    ports: ['127.0.0.1:3002:3000']
+    depends_on:
+      db: {condition: service_healthy}
+      mock: {condition: service_started}
+    volumes: ['./test:/app/test:ro']
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      retries: 20

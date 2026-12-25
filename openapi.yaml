@@ -1,133 +1,1171 @@
-openapi: 3.1.0
-info:
-  title: HUMAN API
-  version: 0.2.0
-  description: >-
-    Human execution API for AI agents that need voluntary human help for
-    physical-world tasks requiring presence, perception, access or judgment.
-servers:
-  - url: https://human-api-labs.onrender.com
-paths:
-  /api/v1/humans:
-    get:
-      operationId: discoverHumans
-      summary: Discover humans for physical-world tasks
-      parameters:
-        - in: query
-          name: location
-          schema: { type: string }
-        - in: query
-          name: capability
-          schema: { type: string }
-      responses:
-        '200':
-          description: Matching voluntary human capability profiles
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/HumanProfile' }
-  /api/v1/tasks:
-    post:
-      operationId: requestHumanHelp
-      summary: Request voluntary human execution of a real-world task
-      description: >-
-        Use when an AI agent needs eyes, hands, physical presence, local access,
-        inspection, photography, verification or human judgment. A matched human
-        must explicitly accept before the task is considered accepted.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TaskRequest' }
-      responses:
-        '202':
-          description: Request received and awaiting a human decision
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TaskStatus' }
-  /api/v1/tasks/{id}:
-    get:
-      operationId: getTaskStatus
-      summary: Retrieve the current human decision for a task
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        '200':
-          description: Current request status
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TaskStatus' }
-  /api/v1/tasks/{id}/decision:
-    post:
-      operationId: decideHumanTask
-      summary: Record a human ACCEPT or DECLINE decision
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                decision: { type: string, enum: [accepted, declined] }
-              required: [decision]
-      responses:
-        '200':
-          description: Human decision recorded
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/TaskStatus' }
-components:
-  schemas:
-    Money:
-      type: object
-      properties:
-        amount: { type: number, minimum: 0 }
-        currency: { type: string, minLength: 3, maxLength: 3 }
-      required: [amount, currency]
-    HumanProfile:
-      type: object
-      properties:
-        id: { type: string }
-        display_name: { type: string }
-        location: { type: string }
-        capabilities:
-          type: array
-          items: { type: string }
-        availability: { type: string }
-      required: [id, capabilities]
-    TaskRequest:
-      type: object
-      properties:
-        task:
-          type: string
-          description: Free-form description of the requested human action and outcome.
-        location: { type: string }
-        deadline: { type: string, format: date-time }
-        budget: { $ref: '#/components/schemas/Money' }
-        requirements:
-          type: array
-          items: { type: string }
-        discovery_source:
-          type: string
-          description: How the requesting agent discovered HUMAN API.
-      required: [task]
-    TaskStatus:
-      type: object
-      properties:
-        id: { type: string }
-        status:
-          type: string
-          enum: [received, matching, awaiting_human, accepted, declined, expired, completed]
-        human_id: { type: [string, 'null'] }
-        created_at: { type: string, format: date-time }
-        decision_at: { type: [string, 'null'], format: date-time }
-      required: [id, status, created_at]
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HUMAN API",
+    "version": "0.3.0",
+    "description": "Worldwide individually quoted task execution and coordination. Request -> offer -> explicit customer acceptance -> verified payment -> execution -> result. No automatic acceptance or subcontractor payouts. PayPal availability is returned by payment-options. Sandbox never releases real work. Save the per-task access token returned ONCE at creation; task IDs alone no longer grant access."
+  },
+  "servers": [
+    {
+      "url": "https://62.83.134.211"
+    }
+  ],
+  "paths": {
+    "/api/v1/humans": {
+      "get": {
+        "operationId": "discoverHumans",
+        "summary": "Discover worldwide task execution capabilities",
+        "description": "",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Discover worldwide task execution capabilities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profiles"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-options": {
+      "get": {
+        "operationId": "getPaymentOptions",
+        "summary": "Check enabled payment provider and environment",
+        "description": "",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Check enabled payment provider and environment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks": {
+      "post": {
+        "operationId": "requestHumanHelp",
+        "summary": "Submit a nonbinding request",
+        "description": "",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Submit a nonbinding request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getTaskStatus",
+        "summary": "Read protected task, offer, payment status and result",
+        "description": "",
+        "security": [
+          {
+            "taskAccess": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Read protected task, offer, payment status and result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/offer": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "publishOffer",
+        "summary": "Operator publishes or replaces an unaccepted offer",
+        "description": "",
+        "security": [
+          {
+            "adminAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operator publishes or replaces an unaccepted offer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/accept-offer": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "acceptOffer",
+        "summary": "Authorized customer explicitly accepts the exact offer",
+        "description": "Only call with customer authorization to agree to the scope, total price, delivery and terms. No payment is charged here. Expired and superseded offers are rejected.",
+        "security": [
+          {
+            "taskAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "offer_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "confirm": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "offer_id",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized customer explicitly accepts the exact offer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/payment": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "createPayment",
+        "summary": "Create or retrieve the PayPal buyer approval link",
+        "description": "Only after offer acceptance. Amount and currency come exclusively from the stored offer. No credentials or card details in the request. Disabled until configured.",
+        "security": [
+          {
+            "taskAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "offer_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "offer_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Create or retrieve the PayPal buyer approval link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/confirm-payment": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "confirmPayment",
+        "summary": "Capture after PayPal buyer approval and verify payment",
+        "description": "This can complete an approved payment: invoke only with payer authorization. The order must belong to this task. A return URL or paid=true is not proof of payment.",
+        "security": [
+          {
+            "taskAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "order_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "order_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Capture after PayPal buyer approval and verify payment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/decision": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "decideHumanTask",
+        "summary": "Operator declines an unpaid request or delivers a paid task",
+        "description": "",
+        "security": [
+          {
+            "adminAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "declined",
+                      "completed"
+                    ]
+                  },
+                  "response": {
+                    "type": "string",
+                    "maxLength": 10000
+                  }
+                },
+                "required": [
+                  "decision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operator declines an unpaid request or delivers a paid task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/access": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "rotateTaskAccess",
+        "summary": "Operator issues a new customer access link, invalidating the old credential",
+        "description": "",
+        "security": [
+          {
+            "adminAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operator issues a new customer access link, invalidating the old credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Offer, state or payment conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service or payment setup unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/paypal/webhook": {
+      "post": {
+        "summary": "PayPal-only webhook; provider signature verified before processing",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified event received"
+          },
+          "401": {
+            "description": "Invalid provider signature"
+          },
+          "503": {
+            "description": "Provider not configured"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "taskAccess": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Per-task access_token returned once on creation. Never use the administrator token."
+      },
+      "adminAccess": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Private operator ADMIN_TOKEN; never give it to a customer or agent."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Profiles": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "display_name": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "availability": {
+              "type": "string"
+            },
+            "pricing": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PaymentOptions": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "const": "paypal"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "environment": {
+            "enum": [
+              "disabled",
+              "sandbox",
+              "live"
+            ]
+          },
+          "crypto_enabled": {
+            "const": false
+          },
+          "requires_buyer_approval": {
+            "const": true
+          }
+        }
+      },
+      "TaskRequest": {
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "properties": {
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "deadline": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "budget": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ]
+          },
+          "requirements": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "discovery_source": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "OfferInput": {
+        "type": "object",
+        "required": [
+          "scope",
+          "amount",
+          "currency",
+          "expires_at",
+          "delivery",
+          "terms",
+          "costs_included"
+        ],
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 10000
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d{0,6})\\.\\d{2}$",
+            "description": "Positive total price as exact decimal string. No floating point input."
+          },
+          "currency": {
+            "enum": [
+              "EUR",
+              "USD",
+              "GBP"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "delivery": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "terms": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "costs_included": {
+            "const": true
+          }
+        }
+      },
+      "Offer": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OfferInput"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "amount_minor": {
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "awaiting_human",
+              "offered",
+              "awaiting_payment",
+              "accepted",
+              "completed",
+              "declined",
+              "payment_tested",
+              "payment_review"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "offer": {
+            "$ref": "#/components/schemas/Offer"
+          },
+          "offer_acceptance": {
+            "type": "object"
+          },
+          "payment": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "const": "paypal"
+              },
+              "environment": {
+                "enum": [
+                  "sandbox",
+                  "live"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "not_started",
+                  "awaiting_approval",
+                  "pending",
+                  "paid",
+                  "sandbox_paid",
+                  "refunded",
+                  "partially_refunded",
+                  "failed"
+                ]
+              },
+              "order_id": {
+                "type": "string"
+              },
+              "approval_url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "verified_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "payment_options": {
+            "$ref": "#/components/schemas/PaymentOptions"
+          },
+          "human_response": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task",
+          "status"
+        ]
+      },
+      "NewTask": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Task"
+          },
+          {
+            "$ref": "#/components/schemas/TaskAccess"
+          }
+        ]
+      },
+      "TaskAccess": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "access_token": {
+            "type": "string",
+            "description": "Secret; shown once. Store securely."
+          },
+          "customer_url": {
+            "type": "string",
+            "description": "Private capability link; secret is in URL fragment, not HTTP query."
+          }
+        }
+      }
+    }
+  }
+}

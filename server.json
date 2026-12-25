@@ -2,16 +2,17 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.human-api-labs/human-ai",
   "title": "HUMAN API",
-  "description": "Human execution API for AI agents needing voluntary help with physical-world tasks.",
+  "description": "Worldwide human tasks: individual quotes, explicit acceptance and protected results.",
   "repository": {
     "url": "https://github.com/human-api-labs/human-ai",
     "source": "github"
   },
-  "version": "0.2.1",
+  "version": "0.3.0",
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://human-api-labs.onrender.com/mcp"
+      "url": "https://62.83.134.211/mcp"
     }
-  ]
+  ],
+  "websiteUrl": "https://62.83.134.211"
 }

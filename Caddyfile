@@ -1,0 +1,20 @@
+{
+  default_sni 62.83.134.211
+}
+
+https://62.83.134.211 {
+  tls {
+    issuer acme {
+      profile shortlived
+    }
+  }
+  request_body {
+    max_size 1MB
+  }
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    X-Frame-Options DENY
+  }
+  reverse_proxy api:3000
+}

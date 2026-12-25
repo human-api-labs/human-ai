@@ -1,16 +1,17 @@
 {
   "name": "human-api",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/domain.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.21.0",
-    "zod": "^3.25.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "zod": "4.6.7"
   },
   "engines": {
     "node": ">=20"
