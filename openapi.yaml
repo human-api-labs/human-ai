@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HUMAN API",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Worldwide individually quoted task execution and coordination. Request -> offer -> explicit customer acceptance -> verified payment -> execution -> result. No automatic acceptance or subcontractor payouts. PayPal availability is returned by payment-options. Sandbox never releases real work. Save the per-task access token returned ONCE at creation; task IDs alone no longer grant access."
   },
   "servers": [
@@ -856,6 +856,70 @@
           }
         }
       }
+    },
+    "/api/v1/tasks/{id}/feedback": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "giveOfferFeedback",
+        "summary": "Nonbinding offer feedback; no acceptance or payment",
+        "security": [
+          {
+            "taskAccess": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "offer_id",
+                  "assessment"
+                ],
+                "properties": {
+                  "offer_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "assessment": {
+                    "enum": [
+                      "price_acceptable",
+                      "request_changes",
+                      "not_interested"
+                    ]
+                  },
+                  "message": {
+                    "type": "string",
+                    "maxLength": 2000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Feedback saved; task status unchanged"
+          },
+          "401": {
+            "description": "Invalid task access"
+          },
+          "409": {
+            "description": "Offer changed or feedback no longer available"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -984,6 +1048,19 @@
           "discovery_source": {
             "type": "string",
             "maxLength": 500
+          },
+          "locale": {
+            "enum": [
+              "de",
+              "en"
+            ]
+          },
+          "use_case": {
+            "enum": [
+              "photo",
+              "verification",
+              "custom"
+            ]
           }
         }
       },
@@ -1132,6 +1209,33 @@
           },
           "human_response": {
             "type": "string"
+          },
+          "customer_feedback": {
+            "type": "object",
+            "required": [
+              "offer_id",
+              "assessment"
+            ],
+            "properties": {
+              "offer_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "assessment": {
+                "enum": [
+                  "price_acceptable",
+                  "request_changes",
+                  "not_interested"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "nonbinding": {
+                "const": true
+              }
+            }
           }
         },
         "required": [

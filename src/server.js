@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { AppError, fail, requestSchema, checkAccess, newAccess, view, makeOffer, requireOffer } from './domain.js';
 import * as store from './store.js';
 import * as paypal from './paypal.js';
+import { summarize } from './analytics.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicUrl = (process.env.PUBLIC_URL || 'https://human-api-labs.onrender.com').replace(/\/$/, '');
@@ -27,9 +28,9 @@ async function protectedTask(id, token) {
 }
 async function createTask(input) {
   const access = newAccess();
-  const task = { ...requestSchema.parse(input), id: randomUUID(), status: 'awaiting_human', human_id: profile[0].id, created_at: now(), decision_at: null, access_hash: access.hash, booking_version: 1 };
+  const task = { ...requestSchema.parse({ ...input, discovery_source: input.discovery_source || 'rest_api' }), id: randomUUID(), status: 'awaiting_human', human_id: profile[0].id, created_at: now(), decision_at: null, access_hash: access.hash, booking_version: 1 };
   await store.insert(task);
-  return { ...view(task), access_token: access.token, customer_url: `${publicUrl}/auftrag#id=${task.id}&token=${access.token}`, payment_options: paypal.paymentConfig() };
+  return { ...view(task), access_token: access.token, customer_url: `${publicUrl}/${task.locale === 'en' ? 'request' : 'auftrag'}#id=${task.id}&token=${access.token}`, payment_options: paypal.paymentConfig() };
 }
 async function acceptOffer(id, token, offerId) {
   return store.update(id, async task => {
@@ -61,16 +62,28 @@ async function confirmPayment(id, token, orderId) {
   });
 }
 const content = data => ({ content: [{ type: 'text', text: JSON.stringify(data) }] });
+const feedbackSchema = z.object({ offer_id: z.string().uuid(), assessment: z.enum(['price_acceptable', 'request_changes', 'not_interested']), message: z.string().trim().max(2000).optional() });
+async function offerFeedback(id, token, input) {
+  const feedback = feedbackSchema.parse(input);
+  return store.update(id, async task => {
+    checkAccess(task, token);
+    requireOffer(task, feedback.offer_id, { unexpired: false });
+    if (task.status !== 'offered') fail(409, 'feedback_not_available');
+    task.customer_feedback = { ...feedback, updated_at: now(), nonbinding: true };
+    return view(task);
+  });
+}
 const tool = fn => async input => { try { return content(await fn(input)); } catch (e) { return { isError: true, ...content({ error: e instanceof AppError ? e.message : e instanceof z.ZodError ? 'invalid_request' : 'service_unavailable' }) }; } };
 function mcpServer() {
-  const mcp = new McpServer({ name: 'human-api', version: '0.3.0' });
+  const mcp = new McpServer({ name: 'human-api', version: '0.3.1' });
   mcp.tool('discover_humans', 'Discover a worldwide task execution and coordination service. Every lawful task is evaluated individually; travel, subcontracting, price and timing require an explicit offer.', { location: z.string().optional(), capability: z.string().optional() }, tool(async () => profile));
-  mcp.tool('request_human_help', 'Submit a request for an individually quoted task. Save the returned access_token securely: it is required to read the task and accept its offer. A budget is not an agreed price. No payment or execution starts on submission.', { task: z.string().min(1), location: z.string().optional(), deadline: z.string().optional(), budget_amount: z.number().nonnegative().optional(), budget_currency: z.enum(['EUR', 'USD', 'GBP']).optional(), requirements: z.array(z.string()).optional(), discovery_source: z.string().optional() }, tool(async input => {
-    const normalized = { ...input };
+  mcp.tool('request_human_help', 'Submit a request for an individually quoted task. Save the returned access_token securely: it is required to read the task and accept its offer. A budget is not an agreed price. No payment or execution starts on submission.', { task: z.string().min(1), location: z.string().optional(), deadline: z.string().optional(), budget_amount: z.number().nonnegative().optional(), budget_currency: z.enum(['EUR', 'USD', 'GBP']).optional(), requirements: z.array(z.string()).optional(), discovery_source: z.string().optional(), locale: z.enum(['de','en']).optional(), use_case: z.enum(['photo','verification','custom']).optional() }, tool(async input => {
+    const normalized = { ...input, discovery_source: input.discovery_source || 'mcp' };
     if (input.budget_amount !== undefined) normalized.budget = { amount: input.budget_amount, currency: input.budget_currency || 'EUR' };
     return createTask(normalized);
   }));
   const accessFields = { id: z.string().uuid(), access_token: z.string().min(1) };
+  mcp.tool('give_offer_feedback', 'Give nonbinding feedback on an offer: price is acceptable, changes are needed, or no interest. This is NOT acceptance, does not alter the offer and never triggers payment or work.', { ...accessFields, offer_id: z.string().uuid(), assessment: z.enum(['price_acceptable', 'request_changes', 'not_interested']), message: z.string().max(2000).optional() }, tool(({ id, access_token, ...input }) => offerFeedback(id, access_token, input)));
   mcp.tool('get_task_status', 'Read a protected task, the current offer, payment status and delivered result using the task access token. Poll as needed; no callback is sent.', accessFields, tool(async ({ id, access_token }) => ({ ...view(await protectedTask(id, access_token)), payment_options: paypal.paymentConfig() })));
   mcp.tool('accept_offer', 'Accept the exact quoted scope, total price, terms and delivery. This is a commitment by the authorized customer: obtain their approval first. It does not charge a payment method. An expired or replaced offer cannot be accepted.', { ...accessFields, offer_id: z.string().uuid() }, tool(({ id, access_token, offer_id }) => acceptOffer(id, access_token, offer_id)));
   mcp.tool('create_payment', 'Create or retrieve the PayPal approval link for an accepted offer. The buyer or an authorized payment-capable agent must approve it through PayPal. No raw card data or PayPal password may be sent to this tool.', { ...accessFields, offer_id: z.string().uuid() }, tool(({ id, access_token, offer_id }) => startPayment(id, access_token, offer_id)));
@@ -122,21 +135,27 @@ async function handler(req, res) {
     res.on('close', () => { transport.close().catch(() => {}); mcp.close().catch(() => {}); });
     await mcp.connect(transport); await transport.handleRequest(req, res, parsed); return;
   }
-  const files = { '/': ['index.html', 'text/html'], '/admin': ['admin.html', 'text/html'], '/auftrag': ['customer.html', 'text/html'], '/llms.txt': ['llms.txt', 'text/plain'], '/openapi.yaml': ['openapi.yaml', 'application/yaml'], '/robots.txt': ['robots.txt', 'text/plain'], '/sitemap.xml': ['sitemap.xml', 'application/xml'], '/agent.json': ['agent.json', 'application/json'], '/.well-known/agent.json': ['agent.json', 'application/json'], '/server.json': ['server.json', 'application/json'], '/.well-known/ard.json': ['ard.json', 'application/json'], '/.well-known/ai-catalog.json': ['ard.json', 'application/json'] };
+  const files = { '/': ['index.html', 'text/html'], '/en': ['index-en.html', 'text/html'], '/demo': ['demo.html', 'text/html'], '/request': ['customer-en.html', 'text/html'], '/admin': ['admin.html', 'text/html'], '/auftrag': ['customer.html', 'text/html'], '/llms.txt': ['llms.txt', 'text/plain'], '/openapi.yaml': ['openapi.yaml', 'application/yaml'], '/robots.txt': ['robots.txt', 'text/plain'], '/sitemap.xml': ['sitemap.xml', 'application/xml'], '/agent.json': ['agent.json', 'application/json'], '/.well-known/agent.json': ['agent.json', 'application/json'], '/server.json': ['server.json', 'application/json'], '/.well-known/ard.json': ['ard.json', 'application/json'], '/.well-known/ai-catalog.json': ['ard.json', 'application/json'] };
   if (req.method === 'GET' && files[url.pathname]) return textFile(res, ...files[url.pathname]);
-  if (req.method === 'GET' && url.pathname === '/health') { const ready = await store.healthy(); return json(res, ready ? 200 : 503, { ok: ready, service: 'human-api', version: '0.3.0', persistent_storage: ready, admin_configured: !!process.env.ADMIN_TOKEN }); }
+  if (req.method === 'GET' && url.pathname === '/health') { const ready = await store.healthy(); return json(res, ready ? 200 : 503, { ok: ready, service: 'human-api', version: '0.3.1', persistent_storage: ready, admin_configured: !!process.env.ADMIN_TOKEN }); }
   if (req.method === 'GET' && url.pathname === '/api/v1/payment-options') return json(res, 200, paypal.paymentConfig());
   if (req.method === 'GET' && url.pathname === '/api/v1/humans') return json(res, 200, profile);
-  if (req.method === 'GET' && url.pathname === '/api/v1/admin/tasks') { authorizeAdmin(req); return json(res, 200, { tasks: (await store.list()).map(view), persistent_storage: true, payment_options: paypal.paymentConfig() }); }
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/tasks') { authorizeAdmin(req); return json(res, 200, { tasks: (await store.list()).map(task => view(task, { admin: true })), persistent_storage: true, payment_options: paypal.paymentConfig() }); }
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/analytics') { authorizeAdmin(req); return json(res, 200, summarize(await store.metricRows())); }
   if (req.method === 'POST' && url.pathname === '/api/v1/tasks') return json(res, 202, await createTask(await body(req)));
   if (req.method === 'POST' && url.pathname === '/api/v1/paypal/webhook') return webhook(req, res);
-  const match = url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)(?:\/(offer|accept-offer|payment|confirm-payment|decision|access))?$/);
+  const match = url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)(?:\/(offer|accept-offer|payment|confirm-payment|decision|access|feedback|review))?$/);
   if (!match) fail(404, 'not_found');
   const [, id, action] = match;
   if (req.method === 'GET' && !action) return json(res, 200, { ...view(await protectedTask(id, bearer(req))), payment_options: paypal.paymentConfig() });
   if (req.method !== 'POST' || !action) fail(405, 'method_not_allowed');
-  if (['offer', 'decision', 'access'].includes(action)) authorizeAdmin(req);
+  if (['offer', 'decision', 'access', 'review'].includes(action)) authorizeAdmin(req);
   const input = await body(req);
+  if (action === 'feedback') return json(res, 200, await offerFeedback(id, bearer(req), input));
+  if (action === 'review') {
+    const review = z.object({ kind: z.enum(['real','test','spam']), qualification: z.enum(['unreviewed','qualified','not_fit']), note: z.string().trim().max(2000).optional() }).parse(input);
+    return json(res, 200, await store.update(id, async task => { task.operator_review = { ...review, updated_at: now() }; return view(task, { admin: true }); }));
+  }
   if (action === 'offer') {
     const offer = makeOffer(input);
     return json(res, 200, await store.update(id, async task => {
@@ -148,7 +167,7 @@ async function handler(req, res) {
   if (action === 'access') {
     return json(res, 200, await store.update(id, async task => {
       const access = newAccess(); task.access_hash = access.hash;
-      return { id, access_token: access.token, customer_url: `${publicUrl}/auftrag#id=${id}&token=${access.token}` };
+      return { id, access_token: access.token, customer_url: `${publicUrl}/${task.locale === 'en' ? 'request' : 'auftrag'}#id=${id}&token=${access.token}` };
     }));
   }
   if (action === 'accept-offer') {
@@ -179,4 +198,4 @@ const server = http.createServer((req, res) => {
   });
 });
 server.requestTimeout = 35000;
-server.listen(Number(process.env.PORT || 3000), () => console.log('HUMAN API 0.3.0 listening'));
+server.listen(Number(process.env.PORT || 3000), () => console.log('HUMAN API 0.3.1 listening'));

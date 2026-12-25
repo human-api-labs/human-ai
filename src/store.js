@@ -19,6 +19,19 @@ export async function list() {
   await requireDb();
   return (await pool.query('SELECT payload FROM human_tasks ORDER BY updated_at DESC LIMIT 200')).rows.map(row => row.payload);
 }
+export async function metricRows() {
+  await requireDb();
+  // Select only measurement fields: no full task text, credentials or notes.
+  return (await pool.query(`SELECT jsonb_build_object(
+    'task', left(payload->>'task',6), 'created_at',payload->'created_at',
+    'discovery_source',payload->'discovery_source', 'budget',payload->'budget',
+    'operator_review',jsonb_build_object('kind',payload->'operator_review'->'kind','qualification',payload->'operator_review'->'qualification'),
+    'offer',jsonb_build_object('id',payload->'offer'->'id','amount_minor',payload->'offer'->'amount_minor','currency',payload->'offer'->'currency'),
+    'offer_acceptance',payload->'offer_acceptance',
+    'customer_feedback',jsonb_build_object('assessment',payload->'customer_feedback'->'assessment','offer_id',payload->'customer_feedback'->'offer_id'),
+    'payment',jsonb_build_object('status',payload->'payment'->'status','environment',payload->'payment'->'environment')
+  ) AS payload FROM human_tasks`)).rows.map(row => ({ ...row.payload, offer: row.payload.offer?.id ? row.payload.offer : null }));
+}
 export async function update(id, action) {
   if (!z.string().uuid().safeParse(id).success) fail(404, 'task_not_found');
   await requireDb();

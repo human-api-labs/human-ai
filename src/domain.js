@@ -10,7 +10,9 @@ export const requestSchema = z.object({
   location: z.string().max(500).optional(), deadline: z.string().max(100).optional(),
   budget: z.object({ amount: z.number().nonnegative().finite(), currency: z.string().length(3) }).optional(),
   requirements: z.array(z.string().max(1000)).max(30).optional(),
-  discovery_source: z.string().max(500).optional()
+  discovery_source: z.string().max(500).optional(),
+  use_case: z.enum(['photo', 'verification', 'custom']).optional(),
+  locale: z.enum(['de', 'en']).optional()
 });
 export const offerSchema = z.object({
   scope: z.string().trim().min(5).max(10000),
@@ -37,9 +39,9 @@ export function checkAccess(task, token) {
   const expected = Buffer.from(task.access_hash, 'hex');
   if (expected.length !== actual.length || !timingSafeEqual(actual, expected)) fail(401, 'task_access_required');
 }
-export function view(task) {
-  const { access_hash, ...safe } = task;
-  return safe;
+export function view(task, { admin = false } = {}) {
+  const { access_hash, operator_review, ...safe } = task;
+  return admin ? { ...safe, ...(operator_review ? { operator_review } : {}) } : safe;
 }
 export function makeOffer(input, now = Date.now()) {
   const value = offerSchema.parse(input);

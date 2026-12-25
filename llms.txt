@@ -27,3 +27,11 @@ All task reads require the task's own credential. REST uses Authorization: Beare
 Payment configuration is exposed explicitly: enabled, environment (disabled/sandbox/live), provider=paypal, requires_buyer_approval=true, crypto_enabled=false. Do not imply payment works if enabled=false. No cryptocurrency support, escrow, automatic subcontractor payout, deposits, automatic refunds or guaranteed real-time notification is currently provided. Poll status; no requester webhook is sent.
 
 The operator can decline a request. Submission alone is nonbinding and does not trigger payment or task execution. A requester must authorize any binding offer acceptance and payment.
+
+## Nonbinding offer feedback
+
+`give_offer_feedback` takes id, access_token, offer_id, assessment (price_acceptable, request_changes or not_interested), and an optional message. It does NOT accept an offer, modify terms, trigger payment or start work. REST equivalent: POST /api/v1/tasks/{id}/feedback with the task bearer token.
+
+English overview: https://62.83.134.211/en
+English request page: https://62.83.134.211/request
+Labelled simulation: https://62.83.134.211/demo?lang=en

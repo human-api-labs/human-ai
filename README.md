@@ -11,7 +11,7 @@
 - **Payment availability:** https://62.83.134.211/api/v1/payment-options
 - **Discovery manifest:** https://62.83.134.211/.well-known/ard.json
 
-Registry name: `io.github.human-api-labs/human-ai`. Current application and metadata version: **0.3.0**. The self-hosted server above is the canonical deployment; the previous Render address is no longer the advertised endpoint.
+Registry name: `io.github.human-api-labs/human-ai`. Current application and metadata version: **0.3.1**. The self-hosted server above is the canonical deployment; the previous Render address is no longer the advertised endpoint.
 
 ## Booking flow
 
@@ -30,6 +30,7 @@ The service evaluates lawful individual tasks worldwide. Travel and third-party 
 | --- | --- |
 | `discover_humans` | Describe the worldwide execution / coordination service |
 | `request_human_help` | Submit a request and obtain the private task credential |
+| `give_offer_feedback` | Give nonbinding price feedback without accepting or paying |
 | `get_task_status` | Read the offer, payment status and result with the task credential |
 | `accept_offer` | Explicitly accept an exact offer with customer authorization |
 | `create_payment` | Obtain or reuse the PayPal buyer approval link, when configured |
@@ -67,10 +68,16 @@ The active service runs separately on the existing server with PostgreSQL persis
 - `compose.server.yaml`: production service definition; requires a private `.env.server`.
 - `compose.test.yaml`: isolated database and simulated PayPal provider, bound only to loopback.
 - `test/integration.mjs`: booking, concurrency, payment verification and MCP integration checks against that isolated environment.
-- `smoke.mjs`: read-only deployment checks, including protected task reads and six MCP tools.
+- `smoke.mjs`: read-only deployment checks, including protected task reads and seven MCP tools.
 
 The local provider simulation does not replace a real PayPal Sandbox integration test. The payment account is not activated by cloning or deploying this repository.
 
 ## Registry publication
 
 Changes to `server.json` on `main` trigger the existing GitHub Actions publisher using GitHub OIDC. Catalogs that mirror the official registry refresh on their own schedules; a registry update does not guarantee inclusion in every AI client or search result.
+
+## Public examples and market test
+
+German and English landing pages offer three task examples and a labelled browser-only simulation at `/demo`. The demo never calls the task or payment API. `/request` is the English customer view. Customer price feedback is nonbinding.
+
+The protected inbox includes demand metrics, source labels, proposed budgets, offers and price feedback. Operator classification separates tests/spam and qualified requests; internal notes never reach requester views. Source tags are supplied by requesters or entry links, not independently verified visitor analytics. See [MARKET-TEST.md](MARKET-TEST.md).

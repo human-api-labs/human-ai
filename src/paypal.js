@@ -31,7 +31,7 @@ export async function createOrder(task) {
   const order = await api('/v2/checkout/orders', { method: 'POST', requestId: task.offer.id, body: {
     intent: 'CAPTURE',
     purchase_units: [{ reference_id: task.id, custom_id: `${task.id}:${task.offer.id}`, invoice_id: task.offer.id, description: task.offer.scope.slice(0, 120), amount: { currency_code: task.offer.currency, value: task.offer.amount } }],
-    payment_source: { paypal: { experience_context: { user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', return_url: `${publicUrl}/auftrag?task=${task.id}&payment=return`, cancel_url: `${publicUrl}/auftrag?task=${task.id}&payment=cancel` } } }
+    payment_source: { paypal: { experience_context: { user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', return_url: `${publicUrl}/${task.locale === 'en' ? 'request' : 'auftrag'}?task=${task.id}&payment=return`, cancel_url: `${publicUrl}/${task.locale === 'en' ? 'request' : 'auftrag'}?task=${task.id}&payment=cancel` } } }
   } });
   const approval = order.links?.find(link => ['payer-action', 'approve'].includes(link.rel))?.href;
   const url = approval && new URL(approval);
