@@ -1,14 +1,22 @@
 import pg from 'pg';
 import { z } from 'zod';
 import { fail } from './domain.js';
+import { requestKind } from './analytics.js';
 
 export const pool = process.env.DATABASE_URL ? new pg.Pool({ connectionString: process.env.DATABASE_URL }) : null;
-const ready = pool ? pool.query('CREATE TABLE IF NOT EXISTS human_tasks (id uuid PRIMARY KEY, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())').then(() => true).catch(() => false) : Promise.resolve(false);
+const ready = pool ? pool.query(`CREATE TABLE IF NOT EXISTS human_tasks (id uuid PRIMARY KEY, payload jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS human_notification_outbox(id uuid PRIMARY KEY,task_id uuid NOT NULL UNIQUE REFERENCES human_tasks(id),state text NOT NULL DEFAULT 'pending',attempts integer NOT NULL DEFAULT 0,next_attempt_at timestamptz NOT NULL DEFAULT now(),lease_until timestamptz,created_at timestamptz NOT NULL DEFAULT now(),sent_at timestamptz,last_error text);`).then(() => true).catch(() => false) : Promise.resolve(false);
 export async function requireDb() { if (!pool || !(await ready)) fail(503, 'database_unavailable'); }
 export async function healthy() { try { await requireDb(); await pool.query('SELECT 1'); return true; } catch { return false; } }
 export async function insert(task) {
   await requireDb();
-  await pool.query('INSERT INTO human_tasks(id,payload) VALUES($1,$2)', [task.id, JSON.stringify(task)]);
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('INSERT INTO human_tasks(id,payload) VALUES($1,$2)', [task.id, JSON.stringify(task)]);
+    if(requestKind(task)==='real')await client.query('INSERT INTO human_notification_outbox(id,task_id) VALUES($1,$1)',[task.id]);
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
 }
 export async function find(id) {
   if (!z.string().uuid().safeParse(id).success) return null;

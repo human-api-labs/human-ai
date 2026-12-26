@@ -18,3 +18,20 @@ https://62.83.134.211 {
   }
   reverse_proxy api:3000
 }
+
+https://v2202611464992565074.ultrasrv.de {
+  tls {
+    issuer acme {
+      profile shortlived
+    }
+  }
+  request_body {
+    max_size 1MB
+  }
+  header {
+    X-Content-Type-Options nosniff
+    Referrer-Policy no-referrer
+    X-Frame-Options DENY
+  }
+  reverse_proxy api:3000
+}

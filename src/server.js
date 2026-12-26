@@ -10,16 +10,17 @@ import { AppError, fail, requestSchema, checkAccess, newAccess, view, makeOffer,
 import * as store from './store.js';
 import * as paypal from './paypal.js';
 import { summarize } from './analytics.js';
+import * as adminAuth from './admin-auth.js';
+import * as notifications from './notifications.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicUrl = (process.env.PUBLIC_URL || 'https://human-api-labs.onrender.com').replace(/\/$/, '');
 const now = () => new Date().toISOString();
 const profile = [{ id: 'human-api-operator', display_name: 'HUMAN API · Worldwide task execution', location: 'Worldwide — subject to individual feasibility and quotation', capabilities: ['individual lawful tasks', 'physical presence', 'inspection and photography', 'research and human judgment', 'organizing suitable subcontractors'], availability: 'Individual quotation and explicit agreement required. No guaranteed local availability.', pricing: 'Individually agreed total price, including agreed travel and third-party costs.' }];
 const counts = new Map();
-setInterval(() => { for (const [key, value] of counts) if (value.until < Date.now()) counts.delete(key); }, 60000).unref();
-function authorizeAdmin(req) {
-  if (!process.env.ADMIN_TOKEN || req.headers.authorization !== `Bearer ${process.env.ADMIN_TOKEN}`) fail(401, 'admin_authorization_required');
-}
+const authCounts=new Map();
+setInterval(() => { for (const [key, value] of counts) if (value.until < Date.now()) counts.delete(key);for (const [key,value] of authCounts) if(value.until<Date.now())authCounts.delete(key); }, 60000).unref();
+const authorizeAdmin = req => adminAuth.authorize(req);
 const bearer = req => String(req.headers.authorization || '').replace(/^Bearer /, '');
 async function protectedTask(id, token) {
   const task = await store.find(id);
@@ -30,6 +31,7 @@ async function createTask(input) {
   const access = newAccess();
   const task = { ...requestSchema.parse({ ...input, discovery_source: input.discovery_source || 'rest_api' }), id: randomUUID(), status: 'awaiting_human', human_id: profile[0].id, created_at: now(), decision_at: null, access_hash: access.hash, booking_version: 1 };
   await store.insert(task);
+  notifications.pump().catch(()=>console.error('notification_worker_unavailable'));
   return { ...view(task), access_token: access.token, customer_url: `${publicUrl}/${task.locale === 'en' ? 'request' : 'auftrag'}#id=${task.id}&token=${access.token}`, payment_options: paypal.paymentConfig() };
 }
 async function acceptOffer(id, token, offerId) {
@@ -75,7 +77,7 @@ async function offerFeedback(id, token, input) {
 }
 const tool = fn => async input => { try { return content(await fn(input)); } catch (e) { return { isError: true, ...content({ error: e instanceof AppError ? e.message : e instanceof z.ZodError ? 'invalid_request' : 'service_unavailable' }) }; } };
 function mcpServer() {
-  const mcp = new McpServer({ name: 'human-api', version: '0.3.1' });
+  const mcp = new McpServer({ name: 'human-api', version: '0.4.0' });
   mcp.tool('discover_humans', 'Discover a worldwide task execution and coordination service. Every lawful task is evaluated individually; travel, subcontracting, price and timing require an explicit offer.', { location: z.string().optional(), capability: z.string().optional() }, tool(async () => profile));
   mcp.tool('request_human_help', 'Submit a request for an individually quoted task. Save the returned access_token securely: it is required to read the task and accept its offer. A budget is not an agreed price. No payment or execution starts on submission.', { task: z.string().min(1), location: z.string().optional(), deadline: z.string().optional(), budget_amount: z.number().nonnegative().optional(), budget_currency: z.enum(['EUR', 'USD', 'GBP']).optional(), requirements: z.array(z.string()).optional(), discovery_source: z.string().optional(), locale: z.enum(['de','en']).optional(), use_case: z.enum(['photo','verification','custom']).optional() }, tool(async input => {
     const normalized = { ...input, discovery_source: input.discovery_source || 'mcp' };
@@ -91,7 +93,7 @@ function mcpServer() {
   return mcp;
 }
 function json(res, status, data) {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,accept,authorization,mcp-session-id,mcp-protocol-version', 'access-control-expose-headers': 'mcp-session-id' });
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...(!res.privateResponse?{'access-control-allow-origin': '*','access-control-allow-methods': 'GET,POST,OPTIONS','access-control-allow-headers': 'content-type,accept,authorization,mcp-session-id,mcp-protocol-version','access-control-expose-headers': 'mcp-session-id'}:{}) });
   res.end(status === 204 ? '' : JSON.stringify(data));
 }
 async function textFile(res, filename, type) {
@@ -120,7 +122,10 @@ async function webhook(req, res) {
 async function handler(req, res) {
   res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'no-referrer'); res.setHeader('cache-control', 'no-store'); res.setHeader('x-frame-options', 'DENY');
   const url = new URL(req.url, 'http://localhost');
+  if(url.pathname.startsWith('/api/v1/admin/'))res.privateResponse=true;
+  if(req.method==='GET'&&url.pathname==='/admin'&&adminAuth.adminOrigin()&&req.headers.host!==new URL(adminAuth.adminOrigin()).host&&! (process.env.NODE_ENV==='test')){res.writeHead(302,{location:adminAuth.adminOrigin()+'/admin'+url.search});return res.end()}
   if (req.method === 'OPTIONS') return json(res, 204, {});
+  if(req.method==='POST'&&url.pathname.startsWith('/api/v1/admin/auth/')){const ip=String(req.headers['x-forwarded-for']||req.socket.remoteAddress).split(',')[0].trim();let value=authCounts.get(ip);if(!value||value.until<Date.now()){if(authCounts.size>10000)fail(429,'rate_limited');value={count:0,until:Date.now()+15*60000};authCounts.set(ip,value)}if(++value.count>30)fail(429,'login_rate_limited')}
   if (req.method === 'POST' && url.pathname !== '/api/v1/paypal/webhook') {
     const key = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',')[0].trim();
     let limit = counts.get(key);
@@ -135,13 +140,34 @@ async function handler(req, res) {
     res.on('close', () => { transport.close().catch(() => {}); mcp.close().catch(() => {}); });
     await mcp.connect(transport); await transport.handleRequest(req, res, parsed); return;
   }
-  const files = { '/': ['index.html', 'text/html'], '/en': ['index-en.html', 'text/html'], '/demo': ['demo.html', 'text/html'], '/request': ['customer-en.html', 'text/html'], '/admin': ['admin.html', 'text/html'], '/auftrag': ['customer.html', 'text/html'], '/llms.txt': ['llms.txt', 'text/plain'], '/openapi.yaml': ['openapi.yaml', 'application/yaml'], '/robots.txt': ['robots.txt', 'text/plain'], '/sitemap.xml': ['sitemap.xml', 'application/xml'], '/agent.json': ['agent.json', 'application/json'], '/.well-known/agent.json': ['agent.json', 'application/json'], '/server.json': ['server.json', 'application/json'], '/.well-known/ard.json': ['ard.json', 'application/json'], '/.well-known/ai-catalog.json': ['ard.json', 'application/json'] };
+  if(url.pathname.startsWith('/api/v1/admin/auth/')){
+    const action=url.pathname.slice('/api/v1/admin/auth/'.length);
+    if(req.method==='GET'&&action==='session')return json(res,200,await adminAuth.status(req));
+    if(req.method!=='POST')fail(405,'method_not_allowed');
+    const input=await body(req);
+    if(action==='bootstrap')return json(res,200,await adminAuth.bootstrap(req,res));
+    if(action==='registration-options')return json(res,200,await adminAuth.registrationOptions(req,res));
+    if(action==='register')return json(res,200,await adminAuth.register(req,res,input));
+    if(action==='login-options')return json(res,200,await adminAuth.loginOptions(req,res));
+    if(action==='login')return json(res,200,await adminAuth.login(req,res,input));
+    if(action==='logout')return json(res,200,await adminAuth.logout(req,res));
+    fail(404,'not_found');
+  }
+  if(url.pathname==='/api/v1/admin/mail'){
+    if(req.method==='GET'){await authorizeAdmin(req);return json(res,200,await notifications.status())}
+    if(req.method==='POST'){await adminAuth.authorize(req,{recent:true});return json(res,200,await notifications.save(await body(req)))}
+    fail(405,'method_not_allowed');
+  }
+  if(req.method==='POST'&&url.pathname==='/api/v1/admin/mail/test'){
+    await adminAuth.authorize(req,{recent:true});await body(req);return json(res,200,await notifications.sendTest());
+  }
+  const files = { '/': ['index.html', 'text/html'], '/en': ['index-en.html', 'text/html'], '/demo': ['demo.html', 'text/html'], '/request': ['customer-en.html', 'text/html'], '/admin': ['admin.html', 'text/html'], '/admin-manifest.webmanifest': ['admin-manifest.webmanifest','application/manifest+json'], '/admin-sw.js': ['admin-sw.js','text/javascript'], '/admin-icon.svg': ['admin-icon.svg','image/svg+xml'], '/assets/passkey.js': ['public/passkey.js','text/javascript'], '/auftrag': ['customer.html', 'text/html'], '/llms.txt': ['llms.txt', 'text/plain'], '/openapi.yaml': ['openapi.yaml', 'application/yaml'], '/robots.txt': ['robots.txt', 'text/plain'], '/sitemap.xml': ['sitemap.xml', 'application/xml'], '/agent.json': ['agent.json', 'application/json'], '/.well-known/agent.json': ['agent.json', 'application/json'], '/server.json': ['server.json', 'application/json'], '/.well-known/ard.json': ['ard.json', 'application/json'], '/.well-known/ai-catalog.json': ['ard.json', 'application/json'] };
   if (req.method === 'GET' && files[url.pathname]) return textFile(res, ...files[url.pathname]);
-  if (req.method === 'GET' && url.pathname === '/health') { const ready = await store.healthy(); return json(res, ready ? 200 : 503, { ok: ready, service: 'human-api', version: '0.3.1', persistent_storage: ready, admin_configured: !!process.env.ADMIN_TOKEN }); }
+  if (req.method === 'GET' && url.pathname === '/health') { const ready = await store.healthy(); return json(res, ready ? 200 : 503, { ok: ready, service: 'human-api', version: '0.4.0', persistent_storage: ready, admin_configured: !!process.env.ADMIN_TOKEN }); }
   if (req.method === 'GET' && url.pathname === '/api/v1/payment-options') return json(res, 200, paypal.paymentConfig());
   if (req.method === 'GET' && url.pathname === '/api/v1/humans') return json(res, 200, profile);
-  if (req.method === 'GET' && url.pathname === '/api/v1/admin/tasks') { authorizeAdmin(req); return json(res, 200, { tasks: (await store.list()).map(task => view(task, { admin: true })), persistent_storage: true, payment_options: paypal.paymentConfig() }); }
-  if (req.method === 'GET' && url.pathname === '/api/v1/admin/analytics') { authorizeAdmin(req); return json(res, 200, summarize(await store.metricRows())); }
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/tasks') { await authorizeAdmin(req); return json(res, 200, { tasks: (await store.list()).map(task => view(task, { admin: true })), persistent_storage: true, payment_options: paypal.paymentConfig() }); }
+  if (req.method === 'GET' && url.pathname === '/api/v1/admin/analytics') { await authorizeAdmin(req); return json(res, 200, summarize(await store.metricRows())); }
   if (req.method === 'POST' && url.pathname === '/api/v1/tasks') return json(res, 202, await createTask(await body(req)));
   if (req.method === 'POST' && url.pathname === '/api/v1/paypal/webhook') return webhook(req, res);
   const match = url.pathname.match(/^\/api\/v1\/tasks\/([^/]+)(?:\/(offer|accept-offer|payment|confirm-payment|decision|access|feedback|review))?$/);
@@ -149,7 +175,7 @@ async function handler(req, res) {
   const [, id, action] = match;
   if (req.method === 'GET' && !action) return json(res, 200, { ...view(await protectedTask(id, bearer(req))), payment_options: paypal.paymentConfig() });
   if (req.method !== 'POST' || !action) fail(405, 'method_not_allowed');
-  if (['offer', 'decision', 'access', 'review'].includes(action)) authorizeAdmin(req);
+  if (['offer', 'decision', 'access', 'review'].includes(action)) await authorizeAdmin(req);
   const input = await body(req);
   if (action === 'feedback') return json(res, 200, await offerFeedback(id, bearer(req), input));
   if (action === 'review') {
@@ -198,4 +224,6 @@ const server = http.createServer((req, res) => {
   });
 });
 server.requestTimeout = 35000;
-server.listen(Number(process.env.PORT || 3000), () => console.log('HUMAN API 0.3.1 listening'));
+server.listen(Number(process.env.PORT || 3000), () => console.log('HUMAN API 0.4.0 listening'));
+notifications.start();
+setInterval(()=>adminAuth.cleanup().catch(()=>{}),3600000).unref();

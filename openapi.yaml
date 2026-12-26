@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "HUMAN API",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "description": "Worldwide individually quoted task execution and coordination. Request -> offer -> explicit customer acceptance -> verified payment -> execution -> result. No automatic acceptance or subcontractor payouts. PayPal availability is returned by payment-options. Sandbox never releases real work. Save the per-task access token returned ONCE at creation; task IDs alone no longer grant access."
   },
   "servers": [
@@ -933,6 +933,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "Private operator ADMIN_TOKEN; never give it to a customer or agent."
+      },
+      "adminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-human_admin",
+        "description": "Operator session established through passkey login; state-changing calls also require the session CSRF header and matching admin Origin."
       }
     },
     "schemas": {

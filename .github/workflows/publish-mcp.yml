@@ -20,6 +20,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Use Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
       - name: Verify application tests
         run: npm ci && npm test
 

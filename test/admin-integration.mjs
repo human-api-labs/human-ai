@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import pg from 'pg';
+import { authenticator } from './test-authenticator.mjs';
+import { pump } from '../src/notifications.js';
+const base='http://127.0.0.1:3000',origin='http://localhost:3000';
+const cookies=new Map();let csrf='';
+const db=new pg.Pool({connectionString:process.env.DATABASE_URL});
+async function call(path,{data,headers={},method}={}) {
+  const r=await fetch(base+path,{method:method||(data!==undefined?'POST':'GET'),headers:{'content-type':'application/json',...(data!==undefined?{origin,'x-csrf-token':csrf}:{}),cookie:[...cookies].map(([k,v])=>k+'='+v).join('; '),...headers},...(data!==undefined?{body:JSON.stringify(data)}:{})});
+  for(const item of r.headers.getSetCookie()){const [pair]=item.split(';'),index=pair.indexOf('=');if(/Max-Age=0(?:;|$)/.test(item))cookies.delete(pair.slice(0,index));else cookies.set(pair.slice(0,index),pair.slice(index+1))}
+  const value=await r.json();if(value.csrf)csrf=value.csrf;return {status:r.status,data:value,headers:r.headers};
+}
+const auth='/api/v1/admin/auth/';
+assert.equal((await call('/api/v1/admin/tasks')).status,401);
+assert.equal((await call(auth+'bootstrap',{data:{},headers:{authorization:'Bearer '+process.env.ADMIN_TOKEN,origin:'https://attacker.invalid'}})).status,403);
+const bootstrap=await call(auth+'bootstrap',{data:{},headers:{authorization:'Bearer '+process.env.ADMIN_TOKEN}});assert.equal(bootstrap.status,200);assert.equal(bootstrap.data.verified,false);assert.match(bootstrap.headers.getSetCookie()[0],/HttpOnly; Secure; SameSite=Strict/);
+assert.equal((await call('/api/v1/admin/mail',{data:{user:'test.sender@gmail.com',app_password:'abcdefghijklmnop'}})).status,403);
+const early=await call('/api/v1/tasks',{data:{task:'PRIVATE CUSTOMER TEXT MUST NOT BE EMAILED',discovery_source:'auth_notification_test'}});assert.equal(early.status,202);
+assert.equal((await call('/api/v1/admin/mail')).data.pending,1);
+const options=await call(auth+'registration-options',{data:{}});assert.equal(options.status,200);assert.equal(options.data.authenticatorSelection.userVerification,'required');
+const device=authenticator();const registration=await call(auth+'register',{data:{name:'Isolated test passkey',response:device.registration(options.data)}});assert.equal(registration.status,200);assert.equal(registration.data.verified,true);
+assert.equal((await call(auth+'register',{data:{response:device.registration(options.data)}})).status,400);
+assert.equal((await call('/api/v1/admin/tasks')).status,200);
+assert.equal((await call('/api/v1/admin/mail',{data:{user:'test.sender@gmail.com',app_password:'abcdefghijklmnop'},headers:{'x-csrf-token':''}})).status,403);
+const saved=await call('/api/v1/admin/mail',{data:{user:'test.sender@gmail.com',app_password:'abcdefghijklmnop'}});assert.equal(saved.status,200);assert.equal(saved.data.configured,true);assert.doesNotMatch(JSON.stringify(saved.data),/abcdefghijklmnop/);
+const encrypted=JSON.stringify((await db.query("SELECT value FROM human_app_settings WHERE name='gmail_smtp'")).rows[0]);assert.doesNotMatch(encrypted,/abcdefghijklmnop/);
+await pump();await pump();
+const messages=(await db.query('SELECT payload FROM human_mail_test_capture')).rows;assert.equal(messages.length,1);assert.doesNotMatch(JSON.stringify(messages),/PRIVATE CUSTOMER TEXT|access_token|ADMIN_TOKEN/);
+assert.equal((await call('/api/v1/admin/mail')).data.pending,0);
+const testMail=await call('/api/v1/admin/mail/test',{data:{}});assert.equal(testMail.status,200);assert.equal(testMail.data.simulation,true);
+await call('/api/v1/tasks/'+early.data.id+'/review',{data:{kind:'test',qualification:'unreviewed',note:'Isolated mail fixture'}});
+const oldSession=cookies.get('__Host-human_admin');assert.equal((await call(auth+'logout',{data:{}})).status,200);assert.equal((await call('/api/v1/admin/tasks')).status,401);
+assert.equal((await call('/api/v1/admin/tasks',{headers:{cookie:'__Host-human_admin='+oldSession}})).status,401);
+let loginOptions=await call(auth+'login-options',{data:{}});
+assert.equal((await call(auth+'login',{data:{response:device.authentication(loginOptions.data,{origin:'https://attacker.invalid'})}})).status,401);
+loginOptions=await call(auth+'login-options',{data:{}});assert.equal((await call(auth+'login',{data:{response:device.authentication(loginOptions.data,{verified:false})}})).status,401);
+loginOptions=await call(auth+'login-options',{data:{}});const response=device.authentication(loginOptions.data);const logged=await call(auth+'login',{data:{response}});assert.equal(logged.status,200);assert.equal((await call(auth+'login',{data:{response}})).status,400);
+assert.equal((await call('/api/v1/admin/tasks')).status,200);
+await db.query("UPDATE human_admin_sessions SET verified_at=now()-interval '16 minutes'");assert.equal((await call('/api/v1/admin/mail/test',{data:{}})).status,403);
+await db.query("UPDATE human_admin_sessions SET expires_at=now()-interval '1 minute'");assert.equal((await call('/api/v1/admin/tasks')).status,401);
+loginOptions=await call(auth+'login-options',{data:{}});await db.query("UPDATE human_admin_challenges SET expires_at=now()-interval '1 minute'");assert.equal((await call(auth+'login',{data:{response:device.authentication(loginOptions.data)}})).status,400);
+console.log('PASS: real WebAuthn fixture registration/login, UV/origin checks, replay/expiry rejection, session rotation/logout, CSRF, recent verification, encrypted mail settings, durable outbox and minimal email content (simulated SMTP only)');
+await db.end();

@@ -11,7 +11,7 @@
 - **Payment availability:** https://62.83.134.211/api/v1/payment-options
 - **Discovery manifest:** https://62.83.134.211/.well-known/ard.json
 
-Registry name: `io.github.human-api-labs/human-ai`. Current application and metadata version: **0.3.1**. The self-hosted server above is the canonical deployment; the previous Render address is no longer the advertised endpoint.
+Registry name: `io.github.human-api-labs/human-ai`. Current application and metadata version: **0.4.0**. The self-hosted server above is the canonical deployment; the previous Render address is no longer the advertised endpoint.
 
 ## Booking flow
 
@@ -71,6 +71,10 @@ The active service runs separately on the existing server with PostgreSQL persis
 - `smoke.mjs`: read-only deployment checks, including protected task reads and seven MCP tools.
 
 The local provider simulation does not replace a real PayPal Sandbox integration test. The payment account is not activated by cloning or deploying this repository.
+
+## Operator sign-in and notifications
+
+The operator interface now supports passkey sign-in, persistent secure sessions and installation as a homescreen web app. Gmail notification delivery uses a durable database outbox; actual mail delivery requires the owner to connect their sender and verify receipt. See [ADMIN.md](ADMIN.md) for setup, recovery and delivery limits. No personal passkey or SMTP credential is published in this repository.
 
 ## Registry publication
 
